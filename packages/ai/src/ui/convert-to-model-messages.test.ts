@@ -1887,6 +1887,112 @@ describe('convertToModelMessages', () => {
         },
       ]);
     });
+
+    it('should ignore a pending approval when followed by an in-message steering message', async () => {
+      const result = await convertToModelMessages([
+        {
+          role: 'user',
+          parts: [{ type: 'text', text: 'delete db' }],
+        },
+        {
+          role: 'assistant',
+          parts: [
+            { type: 'text', text: 'I will delete it.', state: 'done' },
+            {
+              type: 'tool-delete',
+              state: 'approval-requested',
+              toolCallId: 'c1',
+              input: { cmd: 'rm -rf /data' },
+              approval: { id: 'appr_1' },
+            },
+            {
+              type: 'steering-message',
+              id: 'steer_1',
+              parts: [
+                { type: 'text', text: 'Stop! Do NOT delete the database.' },
+              ],
+            },
+            { type: 'text', text: 'Understood, aborted.', state: 'done' },
+          ],
+        },
+      ]);
+
+      expect(result).toEqual([
+        {
+          role: 'user',
+          content: [{ type: 'text', text: 'delete db' }],
+        },
+        {
+          role: 'assistant',
+          content: [{ type: 'text', text: 'I will delete it.' }],
+        },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'Stop! Do NOT delete the database.' },
+          ],
+        },
+        {
+          role: 'assistant',
+          content: [{ type: 'text', text: 'Understood, aborted.' }],
+        },
+      ]);
+    });
+
+    it('should preserve a pending approval when the steering message comes first', async () => {
+      const result = await convertToModelMessages([
+        {
+          role: 'user',
+          parts: [{ type: 'text', text: 'Delete the database.' }],
+        },
+        {
+          role: 'assistant',
+          parts: [
+            {
+              type: 'steering-message',
+              id: 'steer-1',
+              parts: [{ type: 'text', text: 'Wait, ask first.' }],
+            },
+            { type: 'text', text: 'Asking for confirmation.', state: 'done' },
+            {
+              type: 'tool-delete',
+              state: 'approval-requested',
+              toolCallId: 'c1',
+              input: { cmd: 'rm -rf /data' },
+              approval: { id: 'appr_1' },
+            },
+          ],
+        },
+      ]);
+
+      expect(result).toEqual([
+        {
+          role: 'user',
+          content: [{ type: 'text', text: 'Delete the database.' }],
+        },
+        {
+          role: 'user',
+          content: [{ type: 'text', text: 'Wait, ask first.' }],
+        },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'text', text: 'Asking for confirmation.' },
+            {
+              type: 'tool-call',
+              toolCallId: 'c1',
+              toolName: 'delete',
+              input: { cmd: 'rm -rf /data' },
+            },
+            {
+              type: 'tool-approval-request',
+              approvalId: 'appr_1',
+              toolCallId: 'c1',
+            },
+          ],
+        },
+      ]);
+    });
   });
 
   describe('when ignoring incomplete tool calls', () => {

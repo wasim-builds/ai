@@ -62,29 +62,59 @@ export async function convertToModelMessages<UI_MESSAGE extends UIMessage>(
 
   warnIfUIMessageHasDeprecatedRawInput(messages);
 
-  // A later user message supersedes unresolved approval requests. Keeping
-  // those requests would leave unmatched tool calls at the user boundary.
+  // A later user message or steering message supersedes unresolved approval
+  // requests. Keeping those requests would leave unmatched tool calls at the
+  // user boundary.
   const lastUserMessageIndex = messages.reduce(
     (lastIndex, message, index) =>
       message.role === 'user' ? index : lastIndex,
     -1,
   );
 
-  if (options?.ignoreIncompleteToolCalls || lastUserMessageIndex > 0) {
+  const hasUserMessageOrSteering = messages.some(
+    message =>
+      message.role === 'user' ||
+      message.parts.some(part => part.type === 'steering-message'),
+  );
+
+  const isSupersededBySteering = (messageIndex: number, partIndex: number) =>
+    messages.some((otherMessage, index) =>
+      index > messageIndex
+        ? otherMessage.parts.some(part => part.type === 'steering-message')
+        : index === messageIndex &&
+          otherMessage.parts.some(
+            (part, index) =>
+              index > partIndex && part.type === 'steering-message',
+          ),
+    );
+
+  if (options?.ignoreIncompleteToolCalls || hasUserMessageOrSteering) {
     messages = messages.map((message, messageIndex) => ({
       ...message,
-      parts: message.parts.filter(
-        part =>
-          !isToolUIPart(part) ||
-          ((part.state !== 'approval-requested' ||
-            messageIndex >= lastUserMessageIndex) &&
-            (!options?.ignoreIncompleteToolCalls ||
-              part.state === 'approval-responded' ||
-              (part.state === 'output-available' &&
-                part.preliminary !== true) ||
-              part.state === 'output-error' ||
-              part.state === 'output-denied')),
-      ),
+      parts: message.parts.filter((part, partIndex) => {
+        if (!isToolUIPart(part)) {
+          return true;
+        }
+
+        if (part.state !== 'approval-requested') {
+          return (
+            !options?.ignoreIncompleteToolCalls ||
+            part.state === 'approval-responded' ||
+            (part.state === 'output-available' && part.preliminary !== true) ||
+            part.state === 'output-error' ||
+            part.state === 'output-denied'
+          );
+        }
+
+        if (options?.ignoreIncompleteToolCalls) {
+          return false;
+        }
+
+        return (
+          messageIndex >= lastUserMessageIndex &&
+          !isSupersededBySteering(messageIndex, partIndex)
+        );
+      }),
     }));
   }
 
